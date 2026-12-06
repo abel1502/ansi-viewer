@@ -1,9 +1,16 @@
-# ANSI Log Viewer
+# ANSI Log Viewer (abel1502's fork)
+
+> This is a fork of [ANSI Log Viewer](https://github.com/nerdfever/ansi-viewer)
+> by **nerdfever**, who wrote the viewer. The fork, maintained by
+> [abel1502](https://github.com/abel1502/ansi-viewer), adds settings to
+> control auto-preview and stops Markdown files from switching to the
+> preview by default. Please report issues with the fork
+> [here](https://github.com/abel1502/ansi-viewer/issues), not upstream.
 
 Renders a file's ANSI escape sequences — the colors and styles your
 build tools and loggers emit — in a WebView panel, with line numbers
 and native Ctrl+F find. `.log`, `.ansi` and `.ans` files open in it
-automatically.
+automatically (this can be turned off, see *Settings*).
 
 ## Why another ANSI viewer
 
@@ -32,11 +39,22 @@ are good at. Multi-MB logs render fine.
 
 ## Markdown, too
 
-The same view/edit convention is applied to Markdown: `.md` files
-auto-open in VS Code's built-in preview, with title-bar buttons to
-flip between preview and source. If you prefer VS Code's default
-Markdown behavior, this is the extension's most opinionated feature —
-feedback welcome.
+The same view/edit convention is available for Markdown: title-bar
+buttons flip a `.md` file between VS Code's built-in preview and its
+source. In this fork, Markdown files open as source by default; turn on
+`ansiLogViewer.autoPreview.markdown` to have them open in the preview
+automatically, as the original extension does.
+
+## Settings
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `ansiLogViewer.autoPreview.logs` | `true` | Open `.log`, `.ansi` and `.ans` files in the ANSI viewer as soon as they are shown in an editor. |
+| `ansiLogViewer.autoPreview.markdown` | `false` | Switch Markdown files to the built-in preview as soon as they are shown in an editor. |
+
+With either setting off, the title-bar buttons still open the viewer
+or preview on demand. Changes take effect immediately, no reload
+needed.
 
 ## Notes and limits
 

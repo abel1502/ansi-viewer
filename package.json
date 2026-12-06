@@ -1,14 +1,27 @@
 {
-    "name": "ansi-log-viewer",
-    "displayName": "ANSI Log Viewer",
-    "description": "Renders a file's ANSI escape sequences in a WebView panel with line numbers and Ctrl+F find, auto-opens .log/.ansi/.ans files in it, and provides title-bar buttons to toggle line wrap and switch between the rendered view and the editable text. Scales to large files by relying on the browser's HTML renderer instead of VS Code's per-byte text-decoration API.",
-    "publisher": "nerdfever",
-    "version": "0.9.2",
+    "name": "ansi-log-viewer-fork",
+    "displayName": "ANSI Log Viewer (abel1502's fork)",
+    "description": "Renders a file's ANSI escape sequences in a WebView panel with line numbers and Ctrl+F find, auto-opens .log/.ansi/.ans files in it (configurable), and provides title-bar buttons to toggle line wrap and switch between the rendered view and the editable text. Scales to large files by relying on the browser's HTML renderer instead of VS Code's per-byte text-decoration API. Fork of nerdfever's ANSI Log Viewer, with settings for auto-preview of logs and Markdown.",
+    "publisher": "abel1502",
+    "author": {
+        "name": "abel1502"
+    },
+    "contributors": [
+        {
+            "name": "nerdfever",
+            "url": "https://github.com/nerdfever"
+        }
+    ],
+    "version": "0.10.0",
     "license": "MIT",
     "icon": "icon.png",
     "repository": {
         "type": "git",
-        "url": "https://github.com/nerdfever/ansi-viewer.git"
+        "url": "https://github.com/abel1502/ansi-viewer.git"
+    },
+    "homepage": "https://github.com/abel1502/ansi-viewer#readme",
+    "bugs": {
+        "url": "https://github.com/abel1502/ansi-viewer/issues"
     },
     "categories": [
         "Visualization",
@@ -34,71 +47,86 @@
     "main": "./extension.js",
     "activationEvents": [
         "onStartupFinished",
-        "onCommand:nerdfever.ansi-viewer.open",
-        "onCommand:nerdfever.ansi-viewer.edit",
-        "onCommand:nerdfever.ansi-viewer.toggleWrap",
-        "onCommand:nerdfever.ansi-viewer.mdPreview",
-        "onCommand:nerdfever.ansi-viewer.mdSource",
+        "onCommand:abel1502.ansi-log-viewer.open",
+        "onCommand:abel1502.ansi-log-viewer.edit",
+        "onCommand:abel1502.ansi-log-viewer.toggleWrap",
+        "onCommand:abel1502.ansi-log-viewer.mdPreview",
+        "onCommand:abel1502.ansi-log-viewer.mdSource",
         "onLanguage:log",
         "onLanguage:markdown"
     ],
     "contributes": {
         "commands": [
             {
-                "command": "nerdfever.ansi-viewer.open",
+                "command": "abel1502.ansi-log-viewer.open",
                 "title": "Open in ANSI Viewer",
                 "category": "ANSI Viewer",
                 "icon": "$(eye)"
             },
             {
-                "command": "nerdfever.ansi-viewer.edit",
+                "command": "abel1502.ansi-log-viewer.edit",
                 "title": "Edit as Text",
                 "category": "ANSI Viewer",
                 "icon": "$(edit)"
             },
             {
-                "command": "nerdfever.ansi-viewer.toggleWrap",
+                "command": "abel1502.ansi-log-viewer.toggleWrap",
                 "title": "Toggle Line Wrap",
                 "category": "ANSI Viewer",
                 "icon": "$(word-wrap)"
             },
             {
-                "command": "nerdfever.ansi-viewer.mdPreview",
+                "command": "abel1502.ansi-log-viewer.mdPreview",
                 "title": "Open Markdown Preview",
                 "category": "ANSI Viewer",
                 "icon": "$(open-preview)"
             },
             {
-                "command": "nerdfever.ansi-viewer.mdSource",
+                "command": "abel1502.ansi-log-viewer.mdSource",
                 "title": "Edit Markdown Source",
                 "category": "ANSI Viewer",
                 "icon": "$(edit)"
             }
         ],
+        "configuration": {
+            "title": "ANSI Log Viewer",
+            "properties": {
+                "ansiLogViewer.autoPreview.logs": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Automatically open `.log`, `.ansi` and `.ans` files in the ANSI viewer when they are shown in an editor. When off, use the eye button in the editor title bar to open the viewer."
+                },
+                "ansiLogViewer.autoPreview.markdown": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Automatically switch Markdown files to VS Code's built-in preview when they are shown in an editor. When off, use the preview button in the editor title bar."
+                }
+            }
+        },
         "menus": {
             "editor/title": [
                 {
-                    "command": "nerdfever.ansi-viewer.toggleWrap",
-                    "when": "activeWebviewPanelId == 'nerdfever.ansi-viewer'",
+                    "command": "abel1502.ansi-log-viewer.toggleWrap",
+                    "when": "activeWebviewPanelId == 'abel1502.ansi-log-viewer'",
                     "group": "navigation@99"
                 },
                 {
-                    "command": "nerdfever.ansi-viewer.edit",
-                    "when": "activeWebviewPanelId == 'nerdfever.ansi-viewer'",
+                    "command": "abel1502.ansi-log-viewer.edit",
+                    "when": "activeWebviewPanelId == 'abel1502.ansi-log-viewer'",
                     "group": "navigation@100"
                 },
                 {
-                    "command": "nerdfever.ansi-viewer.open",
+                    "command": "abel1502.ansi-log-viewer.open",
                     "when": "!activeWebviewPanelId && resourceExtname =~ /\\.(log|ansi|ans)$/",
                     "group": "navigation@100"
                 },
                 {
-                    "command": "nerdfever.ansi-viewer.mdSource",
+                    "command": "abel1502.ansi-log-viewer.mdSource",
                     "when": "activeWebviewPanelId == 'markdown.preview'",
                     "group": "navigation@100"
                 },
                 {
-                    "command": "nerdfever.ansi-viewer.mdPreview",
+                    "command": "abel1502.ansi-log-viewer.mdPreview",
                     "when": "!activeWebviewPanelId && resourceExtname == '.md'",
                     "group": "navigation@100"
                 }

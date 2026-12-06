@@ -1,3 +1,6 @@
+// ANSI Log Viewer (abel1502's fork) — originally written by nerdfever
+// (https://github.com/nerdfever/ansi-viewer); fork at https://github.com/abel1502/ansi-viewer.
+//
 // ANSI Viewer — render a file's ANSI escape sequences in a WebView panel. Scales to large files
 // because the browser engine renders HTML <span> tags, instead of VS Code's per-byte text-
 // decoration API which doesn't (the architectural reason iliazeus stalls on multi-MB logs).
@@ -151,7 +154,7 @@ function openViewer(uri) {
     const existing = panels.get(key);
     if (existing) { existing.reveal(vscode.ViewColumn.Active); return; }
     const panel = vscode.window.createWebviewPanel(
-        'nerdfever.ansi-viewer',
+        'abel1502.ansi-log-viewer',
         'ANSI: ' + path.basename(uri.fsPath || uri.path),
         vscode.ViewColumn.Active,
         // No scripts: the panel is static HTML; its controls live in the editor title bar.
@@ -242,46 +245,55 @@ function activate(context) {
         await closeRawTabs(uri);
     }
 
-    // Auto-flip a freshly-opened/-focused document, unless the user is editing it. .log/.ansi/.ans go to
+    // Auto-flip a freshly-opened/-focused document, unless the user is editing it or turned it off. .log/.ansi/.ans go to
     // our ANSI viewer; .md goes to the built-in Markdown preview. openViewer dedups, so no duplicate tabs.
+    // Each kind is gated by its own setting (read on every call, so changes apply without a reload):
+    // ansiLogViewer.autoPreview.logs (default on) and ansiLogViewer.autoPreview.markdown (default off).
     function autoOpen(doc, reason) {
         if (!doc) return;
         if (suppressed.has(doc.uri.toString())) return;
-        if (isMarkdown(doc)) { console.log(TAG, 'md-preview (' + reason + ')', doc.uri.toString()); showMdPreview(doc.uri); return; }
+        const cfg = vscode.workspace.getConfiguration('ansiLogViewer.autoPreview');
+        if (isMarkdown(doc)) {
+            if (!cfg.get('markdown', false)) return;
+            console.log(TAG, 'md-preview (' + reason + ')', doc.uri.toString());
+            showMdPreview(doc.uri);
+            return;
+        }
         if (!isTarget(doc)) return;
+        if (!cfg.get('logs', true)) return;
         console.log(TAG, 'auto-open (' + reason + ')', doc.uri.toString());
         showViewer(doc.uri);
     }
 
     context.subscriptions.push(
         // "Open in ANSI Viewer" (command palette + title-bar "V" button on .log/.ansi/.ans text editors).
-        vscode.commands.registerCommand('nerdfever.ansi-viewer.open', (arg) => {
+        vscode.commands.registerCommand('abel1502.ansi-log-viewer.open', (arg) => {
             let uri = arg && arg.fsPath ? arg : null;
             if (!uri && vscode.window.activeTextEditor) uri = vscode.window.activeTextEditor.document.uri;
             if (!uri) { vscode.window.showWarningMessage('ANSI Viewer: no file to open.'); return; }
             showViewer(uri);
         }),
         // "Edit as Text" (title-bar pencil button, shown while a viewer is active): show the raw editor.
-        vscode.commands.registerCommand('nerdfever.ansi-viewer.edit', () => {
+        vscode.commands.registerCommand('abel1502.ansi-log-viewer.edit', () => {
             if (activeViewerUri) showEditor(activeViewerUri);
         }),
         // "Toggle Line Wrap" (title-bar word-wrap button in the viewer): flip the active panel's wrap mode
         // and re-render it (rebuild its HTML with the new wrap setting).
-        vscode.commands.registerCommand('nerdfever.ansi-viewer.toggleWrap', () => {
+        vscode.commands.registerCommand('abel1502.ansi-log-viewer.toggleWrap', () => {
             const panel = activeViewerPanel;
             if (!panel) return;
             panel.ansiWrap = !panel.ansiWrap;
             renderViewer(panel, panel.ansiUri || activeViewerUri, panel.ansiWrap);
         }),
         // "Open Markdown Preview" (title-bar "V" button on a .md text editor).
-        vscode.commands.registerCommand('nerdfever.ansi-viewer.mdPreview', (arg) => {
+        vscode.commands.registerCommand('abel1502.ansi-log-viewer.mdPreview', (arg) => {
             let uri = arg && arg.fsPath ? arg : null;
             if (!uri && vscode.window.activeTextEditor) uri = vscode.window.activeTextEditor.document.uri;
             if (uri) showMdPreview(uri);
         }),
         // "Edit Markdown Source" (title-bar "E" button on the built-in Markdown preview): suppress the
         // auto-re-preview for that file, then show its source via the built-in command.
-        vscode.commands.registerCommand('nerdfever.ansi-viewer.mdSource', async () => {
+        vscode.commands.registerCommand('abel1502.ansi-log-viewer.mdSource', async () => {
             if (lastMdPreviewUri) suppressed.add(lastMdPreviewUri.toString());
             await vscode.commands.executeCommand('markdown.showSource');
             const ed = vscode.window.activeTextEditor;
