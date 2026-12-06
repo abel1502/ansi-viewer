@@ -12,7 +12,7 @@
             "url": "https://github.com/nerdfever"
         }
     ],
-    "version": "0.12.1",
+    "version": "0.13.0",
     "license": "MIT",
     "icon": "icon.png",
     "repository": {
@@ -124,6 +124,12 @@
                     "type": "boolean",
                     "default": true,
                     "markdownDescription": "Update open ANSI viewers when their file changes. Appended lines are rendered incrementally, and a viewer scrolled to the bottom follows the end of the file."
+                },
+                "ansiLogViewer.wrapColumn": {
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0,
+                    "markdownDescription": "Column at which lines wrap when line wrap is on, like a terminal of that width. `0`: the terminal width detected from the log (lines soft-wrapped by the Windows console reveal it), or the window width when it can't be detected."
                 }
             }
         },

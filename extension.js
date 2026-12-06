@@ -165,25 +165,30 @@ function cellsToHtml(ch, cs) {
     return html;
 }
 
-// Slow path: lay the line out on a row of character cells with a cursor, the way a terminal would, so
-// \r overwrites (progress bars), \b backs up, and cursor-forward / erase sequences produce the padding
-// they produce on screen. An absolute cursor jump (CUP/CNL/CPL) mid-line starts a new visual row
-// inside the same numbered line; vertical position is otherwise not modeled.
-function renderCells(line, st) {
-    const rows = [];
-    let ch = [], cs = [], col = 0, css = styleCss(st);
+// Slow path: lay text out on rows of character cells with a cursor, the way a terminal would, so \r
+// overwrites (progress bars), \b backs up, and cursor-forward / erase sequences produce the padding
+// they produce on screen. A grid holds the rows of one rendered line. An absolute cursor jump
+// (CUP/CNL/CPL) mid-line starts a new visual row inside the same numbered line -- once something is
+// written there, so a jump that only parks the cursor at the end of a line adds nothing. Vertical
+// position is otherwise not modeled, except for joining soft-wrapped lines (see joinColumn).
+function newGrid() { return { rows: [], ch: [], cs: [], col: 0, rowPending: false }; }
+
+// Feed one line into grid `g`. joinWidth > 0 means this line continues the grid's current row: its
+// leading cursor jump (to column c) lands on the last screen row of that row, which is joinWidth wide.
+function feedCells(g, line, st, joinWidth) {
+    let css = styleCss(st), join = joinWidth || 0;
     const blank = () => (st.bg ? 'background:' + st.bg : '');
     const put = c => {
-        while (ch.length < col) { ch.push(' '); cs.push(''); }
-        ch[col] = c; cs[col] = css; col++;
+        if (g.rowPending) { g.rows.push(cellsToHtml(g.ch, g.cs)); g.ch = []; g.cs = []; g.rowPending = false; }
+        while (g.ch.length < g.col) { g.ch.push(' '); g.cs.push(''); }
+        g.ch[g.col] = c; g.cs[g.col] = css; g.col++;
     };
     const putText = s => {
         for (const c of s) {
-            if (c === '\t') col = Math.min(MAX_COL, (Math.floor(col / 8) + 1) * 8);
+            if (c === '\t') g.col = Math.min(MAX_COL, (Math.floor(g.col / 8) + 1) * 8);
             else put(c);
         }
     };
-    const newRow = () => { rows.push(cellsToHtml(ch, cs)); ch = []; cs = []; };
 
     let last = 0, m;
     CTRL_RE.lastIndex = 0;
@@ -191,58 +196,142 @@ function renderCells(line, st) {
         putText(line.substring(last, m.index));
         last = CTRL_RE.lastIndex;
         const t = m[0];
-        if (t === '\r') { col = 0; continue; }
-        if (t === '\b') { col = Math.max(0, col - 1); continue; }
+        if (t === '\r') { g.col = 0; continue; }
+        if (t === '\b') { g.col = Math.max(0, g.col - 1); continue; }
         if (!m[2] || isPrivate(m[1])) continue;
         const p = m[1].split(';');
         const n = Math.min(MAX_COL, Math.max(1, parseInt(p[0], 10) || 1));
+        // Erasing on a row that hasn't started yet erases nothing.
+        if (g.rowPending && 'KXP@'.indexOf(m[2]) >= 0) continue;
         switch (m[2]) {
             case 'm': applySgr(st, m[1]); css = styleCss(st); break;
-            case 'C': case 'a': col = Math.min(MAX_COL, col + n); break;
-            case 'D': col = Math.max(0, col - n); break;
-            case 'G': case '`': col = n - 1; break;
-            case 'H': case 'f':
-                if (ch.length) newRow();
-                col = Math.min(MAX_COL, Math.max(1, parseInt(p[1], 10) || 1)) - 1;
-                break;
-            case 'E': case 'F': if (ch.length) newRow(); col = 0; break;
-            case 'K': {
-                const k = parseInt(p[0], 10) || 0;
-                if (k === 0) { if (ch.length > col) { ch.length = col; cs.length = col; } }
-                else if (k === 1) { for (let i = 0; i <= col && i < ch.length; i++) { ch[i] = ' '; cs[i] = blank(); } }
-                else { ch = []; cs = []; }
+            case 'C': case 'a': g.col = Math.min(MAX_COL, g.col + n); break;
+            case 'D': g.col = Math.max(0, g.col - n); break;
+            case 'G': case '`': g.col = n - 1; break;
+            case 'H': case 'f': {
+                const c = Math.min(MAX_COL, Math.max(1, parseInt(p[1], 10) || 1));
+                if (join) {
+                    const len = g.ch.length;
+                    g.col = (len ? Math.floor((len - 1) / join) * join : 0) + c - 1;
+                    join = 0;
+                } else {
+                    if (g.ch.length) g.rowPending = true;
+                    g.col = c - 1;
+                }
                 break;
             }
-            case 'X': for (let i = col; i < Math.min(col + n, ch.length); i++) { ch[i] = ' '; cs[i] = blank(); } break;
-            case 'P': ch.splice(col, n); cs.splice(col, n); break;
+            case 'E': case 'F': if (g.ch.length) g.rowPending = true; g.col = 0; break;
+            case 'K': {
+                const k = parseInt(p[0], 10) || 0;
+                if (k === 0) { if (g.ch.length > g.col) { g.ch.length = g.col; g.cs.length = g.col; } }
+                else if (k === 1) { for (let i = 0; i <= g.col && i < g.ch.length; i++) { g.ch[i] = ' '; g.cs[i] = blank(); } }
+                else { g.ch = []; g.cs = []; }
+                break;
+            }
+            case 'X': for (let i = g.col; i < Math.min(g.col + n, g.ch.length); i++) { g.ch[i] = ' '; g.cs[i] = blank(); } break;
+            case 'P': g.ch.splice(g.col, n); g.cs.splice(g.col, n); break;
             case '@':
-                if (col < ch.length) {
-                    ch.splice(col, 0, ...new Array(n).fill(' '));
-                    cs.splice(col, 0, ...new Array(n).fill(blank()));
+                if (g.col < g.ch.length) {
+                    g.ch.splice(g.col, 0, ...new Array(n).fill(' '));
+                    g.cs.splice(g.col, 0, ...new Array(n).fill(blank()));
                 }
                 break;
         }
     }
     putText(line.substring(last));
-    rows.push(cellsToHtml(ch, cs));
-    // .cont reserves the line-number gutter on continuation rows (hidden in wrap mode, where the hanging
-    // indent already does that).
-    return rows.join('<br><span class="cont"></span>');
 }
 
-// Render one source line to a <div class="ln">, advancing the SGR state `st`. Line numbers are NOT
-// emitted here -- they're drawn by a CSS counter on .ln (see the stylesheet), so they stay out of
-// Ctrl+F find and copy/paste.
-function renderLine(line, st) {
-    if (line.endsWith('\r')) line = line.slice(0, -1);              // CRLF line ending
-    return '<div class="ln">' + (needsCells(line) ? renderCells(line, st) : renderSimple(line, st)) + '</div>';
+// .cont reserves the line-number gutter on continuation rows (hidden in wrap mode, where the hanging
+// indent already does that).
+function gridHtml(g) {
+    return g.rows.concat([cellsToHtml(g.ch, g.cs)]).join('<br><span class="cont"></span>');
 }
 
-// Render text to HTML, one <div class="ln"> per line. SGR state is carried ACROSS lines (a color left
-// open on one line continues on the next, like a terminal); the cursor column resets at each newline.
+function stripCR(line) { return line.endsWith('\r') ? line.slice(0, -1) : line; }   // CRLF line ending
+
+// Render one source line, advancing the SGR state `st`. Line numbers are NOT emitted here -- they're
+// drawn by a CSS counter on .ln (see the stylesheet), so they stay out of Ctrl+F find and copy/paste.
+function renderLineBody(line, st) {
+    if (!needsCells(line)) return renderSimple(line, st);
+    const g = newGrid();
+    feedCells(g, line, st, 0);
+    return gridHtml(g);
+}
+
+// Soft-wrapped lines. The Windows pseudo-console (ConPTY), which is what a log captured from a Windows
+// console program goes through, writes a line longer than the screen as: one full row, a newline, a
+// jump back UP to the last column of that row, the row's last character again, and the rest, which the
+// terminal then wraps. The jump up is what makes the terminal treat the row as soft-wrapped. A line
+// that starts with a jump to column c > 1 (after nothing but invisible sequences) right after a line
+// whose current row is exactly full at width c is such a continuation: it is joined to that line, and
+// c is the terminal's width. Returns c, or 0 if `line` can't be a continuation.
+function joinColumn(line) {
+    CTRL_RE.lastIndex = 0;
+    let m, pos = 0;
+    while ((m = CTRL_RE.exec(line)) !== null && m.index === pos) {
+        pos = CTRL_RE.lastIndex;
+        if (m[0] === '\r' || m[0] === '\b') return 0;
+        if (m[2] && !isPrivate(m[1])) {
+            if (m[2] === 'H' || m[2] === 'f') { const c = parseInt(m[1].split(';')[1], 10) || 1; return c > 1 ? c : 0; }
+            if (m[2] !== 'm') return 0;
+        }
+    }
+    return 0;
+}
+
+// Groups lines into rendered lines: each source line on its own, except soft-wrap continuations, which
+// join the line before. push() lines in order; onGroup({texts, widths, first}) is called for each group
+// once the next line shows it is complete; finish() emits the last one, pending() returns it instead.
+// Line lengths are only measured (on the slow cell path) when a line looks like a continuation, so
+// ordinary lines keep the fast path.
+function makeGrouper(onGroup, onJoin) {
+    let cur = null, index = 0;
+    const measure = g => {
+        if (!g.mg) {
+            g.mg = newGrid(); g.ms = newState();
+            g.texts.forEach((t, i) => feedCells(g.mg, t, g.ms, g.widths[i]));
+        }
+        return g.mg.rowPending ? 0 : g.mg.ch.length;
+    };
+    return {
+        push(text) {
+            const t = stripCR(text), i = index++;
+            const c = cur ? joinColumn(t) : 0;
+            if (c) {
+                const len = measure(cur);
+                if (len > 0 && len % c === 0) {
+                    feedCells(cur.mg, t, cur.ms, c);
+                    cur.texts.push(t); cur.widths.push(c);
+                    if (onJoin) onJoin(c);
+                    return;
+                }
+            }
+            if (cur) onGroup(cur);
+            cur = { texts: [t], widths: [0], first: i, mg: null, ms: null };
+        },
+        finish() { if (cur) onGroup(cur); cur = null; },
+        pending() { return cur; },
+    };
+}
+
+// One rendered line (a <div class="ln">) for a group. A joined line keeps the first source line's number;
+// the empty .skip span advances the counter past the others, so later numbers still match the file.
+function renderGroup(g, st) {
+    if (g.texts.length === 1) return '<div class="ln">' + renderLineBody(g.texts[0], st) + '</div>';
+    const grid = newGrid();
+    g.texts.forEach((t, i) => feedCells(grid, t, st, g.widths[i]));
+    return '<div class="ln">' + gridHtml(grid) +
+        '<span class="skip" style="counter-increment:ln ' + (g.texts.length - 1) + '"></span></div>';
+}
+
+// Render text to HTML, one <div class="ln"> per (joined) line. SGR state is carried ACROSS lines (a
+// color left open on one line continues on the next, like a terminal); the cursor column resets at
+// each newline.
 function ansiLinesToHtml(text, st = newState()) {
     const out = [];
-    for (const line of text.split('\n')) out.push(renderLine(line, st));
+    const gr = makeGrouper(g => out.push(renderGroup(g, st)));
+    for (const line of text.split('\n')) gr.push(line);
+    gr.finish();
     return out.join('');
 }
 
@@ -288,8 +377,10 @@ function countEscapes(text) {
 // --- The webview page ----------------------------------------------------------------------------
 // The page is built once per viewer. Later changes are posted as messages to a small script in it:
 //   reset  {html}   replace all lines (file rewritten or truncated); scroll position is kept
-//   append {html}   replace the last, possibly incomplete, line and add whatever follows it
-// plus optional `stats` (header text), `gutter` (digits in the largest line number) and `wrap`.
+//   append {html, drop}  replace the last `drop` rendered lines (the ones that may still change: the
+//                        incomplete last line and the one before it) and add whatever follows
+// plus optional `stats` (header text), `gutter` (digits in the largest line number), `wrap`, and
+// `cols` (the column to wrap at, 0 for the window width).
 // If the view was scrolled to the bottom before an update it stays there, like `tail -f`.
 // Line numbers are a CSS counter on .ln drawn via ::before, so they don't appear in Ctrl+F searches or
 // copied text; position:sticky pins the number column during horizontal scroll; :empty::after gives
@@ -298,7 +389,7 @@ function countEscapes(text) {
 const PAGE_CSS =
     'body{font-family:"Cascadia Code",Consolas,"Courier New",monospace;font-size:13px;line-height:1.4;' +
     'background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);' +
-    'margin:0;padding:0;counter-reset:ln;--gw:calc(var(--g) * 1ch + 1em + 16px);}' +
+    'margin:0;padding:0;counter-reset:ln;--gw:calc(var(--g) * 1ch + 1em + 17px);}' +   // gutter: width + padding + 1px border + margin
     '.hdr{font-family:sans-serif;font-size:11px;opacity:0.55;padding:4px 8px;border-bottom:1px solid #444;' +
     'position:sticky;top:0;left:0;background:var(--vscode-editor-background);z-index:2;}' +
     '.ln{counter-increment:ln;white-space:pre;padding-right:8px;}' +
@@ -312,7 +403,10 @@ const PAGE_CSS =
     '.ln::before{content:counter(ln);}' +
     // Continuation rows (a cursor jump mid-line) get an empty gutter cell; wrap mode's hanging indent
     // already leaves that space, so there it's hidden.
-    '.cont::before{content:" ";}body.wrap .cont{display:none;}';
+    '.cont::before{content:" ";}body.wrap .cont{display:none;}' +
+    // Wrapping at a terminal width (--w columns) breaks exactly at that column, mid-word and through
+    // runs of spaces, the way a terminal does, rather than at word boundaries.
+    'body.wrap.cols .ln{max-width:calc(var(--w) * 1ch + 1px);white-space:break-spaces;word-break:break-all;overflow-wrap:normal;}';
 
 const PAGE_SCRIPT = `(function () {
     const log = document.getElementById('log'), stats = document.getElementById('stats');
@@ -322,13 +416,14 @@ const PAGE_SCRIPT = `(function () {
         const follow = root.scrollTop + root.clientHeight >= root.scrollHeight - 4;
         const top = root.scrollTop;
         if (m.type === 'append') {
-            if (log.lastElementChild) log.lastElementChild.remove();
+            for (let i = 0; i < m.drop && log.lastElementChild; i++) log.lastElementChild.remove();
             log.insertAdjacentHTML('beforeend', m.html);
         } else if (m.type === 'reset') {
             log.innerHTML = m.html;
         }
         if (m.gutter !== undefined) document.body.style.setProperty('--g', m.gutter);
         if (m.wrap !== undefined) document.body.classList.toggle('wrap', m.wrap);
+        if (m.cols !== undefined) { document.body.classList.toggle('cols', m.cols > 0); document.body.style.setProperty('--w', m.cols); }
         if (m.stats !== undefined) stats.textContent = m.stats;
         if (m.type === 'append' || m.type === 'reset') root.scrollTop = follow ? root.scrollHeight : top;
     });
@@ -341,57 +436,90 @@ function buildPage(view, linesHtml) {
     return '<!DOCTYPE html><html><head><meta charset="UTF-8">' +
         '<meta http-equiv="Content-Security-Policy" content="' + csp + '">' +
         '<style>' + PAGE_CSS + '</style></head>' +
-        '<body class="' + (view.wrap ? 'wrap' : '') + '" style="--g:' + gutterDigits(view) + '">' +
+        '<body class="' + (view.wrap ? 'wrap' : '') + (wrapCols(view) ? ' cols' : '') + '" ' +
+        'style="--g:' + gutterDigits(view) + ';--w:' + wrapCols(view) + '">' +
         '<div class="hdr" id="stats">' + escapeHtml(statsText(view)) + '</div>' +
         '<div id="log">' + linesHtml + '</div>' +
         '<script nonce="' + nonce + '">' + PAGE_SCRIPT + '</script></body></html>';
 }
 
 // --- Viewer state and (re)loading ------------------------------------------------------------------
-// The file is rendered up to its last newline once; that prefix is never parsed again. A reload reads
-// only the bytes from there on: they re-render the last (possibly half-written) line and add any new
-// ones. Cutting at a newline byte is safe for UTF-8, which never uses 0x0A inside a multi-byte
-// character. If the file shrank, or the bytes just before the cut point changed, the file was rewritten
-// rather than appended to, and it's rendered again from scratch.
+// The file is rendered once; a reload reads only the bytes past `offset` and re-renders from there.
+// Everything before `offset` is final. Past it are the lines that may still change: the incomplete
+// last line, and the complete line (or group of joined lines) before it, which the next line may turn
+// out to continue (see joinColumn). Cutting at a newline byte is safe for UTF-8, which never uses 0x0A
+// inside a multi-byte character. If the file shrank, or the bytes just before `offset` changed, the
+// file was rewritten rather than appended to, and it's rendered again from scratch.
 //
-// view fields: offset (bytes rendered as complete lines), st (SGR state after them), lines (complete
-// line count), sgr/other (escape counts in them), sig (the SIG_BYTES before offset), size/mtimeMs (of
-// the last load), tail (counts for the incomplete last line), size for the header.
+// view fields: offset (bytes rendered final), st (SGR state after them), lines (source lines in them),
+// sgr/other (escape counts in them), sig (the SIG_BYTES before offset), size/mtimeMs (of the last load),
+// tail (escape counts past offset), tailLines (source lines past offset), tailDivs (rendered lines past
+// offset, which the next append replaces), termWidth (terminal width detected from soft wraps).
 
-function gutterDigits(view) { return String(view.lines + 1).length; }
+function totalLines(view) { return view.lines + view.tailLines; }
+function gutterDigits(view) { return String(totalLines(view)).length; }
+
+// The column to wrap at in wrap mode: the setting if set, else the detected terminal width, else 0
+// (the window width).
+function wrapCols(view) {
+    const set = vscode.workspace.getConfiguration('ansiLogViewer').get('wrapColumn', 0);
+    return set > 0 ? set : (view.termWidth || 0);
+}
 
 function statsText(view) {
     if (view.error) return view.error;
     const t = view.tail || { sgr: 0, other: 0 };
-    const sgr = view.sgr + t.sgr, other = view.other + t.other;
+    const sgr = view.sgr + t.sgr, other = view.other + t.other, cols = wrapCols(view);
     return 'ANSI Viewer v' + VERSION + ' — ' + sgr + ' SGR sequences, ' + (other ? other + ' other escapes, ' : '') +
-        (view.lines + 1) + ' lines, ' + (view.size / 1024).toFixed(1) + ' KB' + (view.wrap ? ' — wrap on' : '');
+        totalLines(view) + ' lines, ' + (view.size / 1024).toFixed(1) + ' KB' +
+        (view.wrap ? ' — wrap on' + (cols ? ' at ' + cols + ' columns' : '') : '');
 }
 
-// Render bytes `buf` that start at view.offset: complete lines advance the view's committed state, the
-// incomplete last line is rendered from a copy of it. Returns the HTML for both.
+// Render bytes `buf` that start at view.offset. Groups that are certainly complete advance the view's
+// final state; the rest is rendered from a copy of it. Returns the HTML for both, and sets tailDivs.
 function renderFrom(view, buf) {
-    const nl = buf.lastIndexOf(0x0a);
-    let html = '';
-    if (nl >= 0) {
-        const text = buf.toString('utf8', 0, nl);                   // complete lines, final newline dropped
-        html = ansiLinesToHtml(text, view.st);
-        const c = countEscapes(text);
+    const texts = [], ends = [];
+    let pos = 0, nl;
+    while ((nl = buf.indexOf(0x0a, pos)) >= 0) { texts.push(buf.toString('utf8', pos, nl)); ends.push(nl + 1); pos = nl + 1; }
+    const partial = buf.toString('utf8', pos);
+    const onJoin = c => { view.termWidth = c; };
+
+    // A group is final once the line after it starts a new group -- unless that line is the incomplete
+    // last one, which may still turn out to be a continuation; so only complete lines go through here.
+    let html = '', end = 0, n = 0;
+    const gr = makeGrouper(g => {
+        html += renderGroup(g, view.st);
+        n += g.texts.length;
+        end = ends[g.first + g.texts.length - 1];
+    }, onJoin);
+    texts.forEach(t => gr.push(t));
+    const held = gr.pending();
+
+    if (end > 0) {
+        const c = countEscapes(buf.toString('utf8', 0, end));
         view.sgr += c.sgr; view.other += c.other;
-        view.lines += text.split('\n').length;
-        view.offset += nl + 1;
-        const end = nl + 1;
-        const prev = view.sig;
+        view.lines += n;
+        view.offset += end;
         view.sig = end >= SIG_BYTES ? Buffer.from(buf.subarray(end - SIG_BYTES, end))
-                                    : Buffer.concat([prev, buf.subarray(0, end)]).subarray(-SIG_BYTES);
+                                    : Buffer.concat([view.sig, buf.subarray(0, end)]).subarray(-SIG_BYTES);
     }
-    const tail = buf.toString('utf8', nl + 1);
-    view.tail = countEscapes(tail);
-    return html + renderLine(tail, Object.assign({}, view.st));
+
+    // The tail: the held-back group plus the incomplete last line, from a copy of the state.
+    const st = Object.assign({}, view.st);
+    let tailHtml = '', divs = 0;
+    const tg = makeGrouper(g => { tailHtml += renderGroup(g, st); divs++; }, onJoin);
+    (held ? held.texts : []).forEach(t => tg.push(t));
+    tg.push(partial);
+    tg.finish();
+    view.tail = countEscapes(buf.toString('utf8', end));
+    view.tailLines = (held ? held.texts.length : 0) + 1;
+    view.tailDivs = divs;
+    return html + tailHtml;
 }
 
 function resetView(view) {
-    Object.assign(view, { offset: 0, st: newState(), lines: 0, sgr: 0, other: 0, sig: Buffer.alloc(0), tail: null });
+    Object.assign(view, { offset: 0, st: newState(), lines: 0, sgr: 0, other: 0, sig: Buffer.alloc(0),
+                          tail: null, tailLines: 1, tailDivs: 0, termWidth: 0 });
 }
 
 async function readRange(file, start, end) {
@@ -434,10 +562,11 @@ async function loadView(view, initial) {
         buf = await readRange(file, 0, stat.size);
     }
     view.size = stat.size; view.mtimeMs = stat.mtimeMs;
+    const drop = view.tailDivs;
     const html = renderFrom(view, buf);
     if (view.disposed) return;
     if (initial) view.panel.webview.html = buildPage(view, html);
-    else view.panel.webview.postMessage({ type, html, stats: statsText(view), gutter: gutterDigits(view) });
+    else view.panel.webview.postMessage({ type, html, drop, stats: statsText(view), gutter: gutterDigits(view), cols: wrapCols(view) });
 }
 
 // Serialize loads and coalesce change events: at most one load runs, and at most one more is queued.
@@ -668,6 +797,9 @@ function activate(context) {
         // Turning auto-reload back on catches the viewers up right away.
         vscode.workspace.onDidChangeConfiguration(e => {
             if (e.affectsConfiguration('ansiLogViewer.autoReload')) views.forEach(scheduleReload);
+            if (e.affectsConfiguration('ansiLogViewer.wrapColumn')) {
+                views.forEach(v => v.panel.webview.postMessage({ cols: wrapCols(v), stats: statsText(v) }));
+            }
         }),
 
         // 2026-10-26 Claude Opus 5.5: auto-flip only documents the user actually sees in an editor.

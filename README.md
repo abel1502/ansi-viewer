@@ -33,6 +33,16 @@ are good at. Multi-MB logs render fine.
   line starts a new visual row under the same line number. Window
   titles, hyperlinks, cursor show/hide, screen clears and other
   sequences without meaning in a static view are hidden.
+- **Soft-wrapped lines joined back together.** Logs captured from a
+  Windows console program (through the Windows pseudo-console) split
+  every line that was wider than the console into pieces, joined by a
+  cursor jump back up. The viewer recognizes that pattern and shows the
+  line whole, under its first line number; later line numbers still
+  match the file. The pattern also reveals the console's width.
+- **Wrapping at the terminal's width.** With line wrap on, lines wrap
+  at exactly the console width detected from the log (or the
+  `ansiLogViewer.wrapColumn` setting), so the output looks the way it
+  did in the terminal. Without either, lines wrap at the window edge.
 - **Line numbers that stay out of your way** — drawn as CSS counters,
   so they never appear in Ctrl+F results or copied text, and the
   number column stays pinned during horizontal scroll.
@@ -72,6 +82,7 @@ automatically, as the original extension does.
 | `ansiLogViewer.autoPreview.logs` | `true` | Open `.log`, `.ansi` and `.ans` files in the ANSI viewer as soon as they are shown in an editor. |
 | `ansiLogViewer.autoPreview.markdown` | `false` | Switch Markdown files to the built-in preview as soon as they are shown in an editor. |
 | `ansiLogViewer.autoReload` | `true` | Update open viewers when their file changes. |
+| `ansiLogViewer.wrapColumn` | `0` | Column to wrap at when line wrap is on. `0`: the console width detected from the log, else the window width. |
 
 With either setting off, the title-bar buttons still open the viewer
 or preview on demand. Changes take effect immediately, no reload
@@ -82,9 +93,13 @@ needed.
 - Changes are picked up within about a second; on Windows a file that
   another process keeps open can report changes late, so the viewer
   also checks the file's size once a second.
-- Vertical cursor movement is not modeled: output that redraws earlier
-  lines (full-screen apps, multi-line progress displays) shows each
-  redraw where it occurs in the file.
+- Vertical cursor movement is not modeled, apart from joining
+  soft-wrapped lines: output that redraws earlier lines (full-screen
+  apps, multi-line progress displays) shows each redraw where it occurs
+  in the file.
+- Wide characters (CJK, most emoji) take two columns in a terminal but
+  may not take exactly two in the viewer's font, so wrapping at the
+  terminal width can be off by a column on lines that contain them.
 - Blinking text and alternate fonts are ignored.
 - The viewer page loads nothing from outside: its CSP allows inline
   styles and a single inline script (which applies live updates) and

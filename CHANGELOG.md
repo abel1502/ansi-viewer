@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.0
+
+- Lines that a Windows console soft-wrapped (in logs captured through
+  the Windows pseudo-console) are joined back into one line, under the
+  first line's number; later line numbers still match the file.
+- With line wrap on, lines wrap at the console's width as detected from
+  the log, like the terminal showed them. New setting
+  `ansiLogViewer.wrapColumn` sets that width by hand (`0` = detect,
+  else the window width).
+- A cursor jump at the very end of a line no longer adds an empty row.
+- Wrapped lines lined up 1px short of the gutter; fixed.
+
 ## 0.12.1
 
 - Choosing *Text Editor* in VS Code's editor picker while the viewer is
