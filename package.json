@@ -12,7 +12,7 @@
             "url": "https://github.com/nerdfever"
         }
     ],
-    "version": "0.11.0",
+    "version": "0.12.0",
     "license": "MIT",
     "icon": "icon.png",
     "repository": {
@@ -53,7 +53,8 @@
         "onCommand:abel1502.ansi-log-viewer.mdPreview",
         "onCommand:abel1502.ansi-log-viewer.mdSource",
         "onLanguage:log",
-        "onLanguage:markdown"
+        "onLanguage:markdown",
+        "onCustomEditor:abel1502.ansi-log-viewer"
     ],
     "contributes": {
         "commands": [
@@ -88,6 +89,24 @@
                 "icon": "$(edit)"
             }
         ],
+        "customEditors": [
+            {
+                "viewType": "abel1502.ansi-log-viewer",
+                "displayName": "ANSI Log Viewer",
+                "selector": [
+                    {
+                        "filenamePattern": "*.log"
+                    },
+                    {
+                        "filenamePattern": "*.ansi"
+                    },
+                    {
+                        "filenamePattern": "*.ans"
+                    }
+                ],
+                "priority": "option"
+            }
+        ],
         "configuration": {
             "title": "ANSI Log Viewer",
             "properties": {
@@ -100,6 +119,11 @@
                     "type": "boolean",
                     "default": false,
                     "markdownDescription": "Automatically switch Markdown files to VS Code's built-in preview when they are shown in an editor. When off, use the preview button in the editor title bar."
+                },
+                "ansiLogViewer.autoReload": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Update open ANSI viewers when their file changes. Appended lines are rendered incrementally, and a viewer scrolled to the bottom follows the end of the file."
                 }
             }
         },
@@ -107,17 +131,17 @@
             "editor/title": [
                 {
                     "command": "abel1502.ansi-log-viewer.toggleWrap",
-                    "when": "activeWebviewPanelId == 'abel1502.ansi-log-viewer'",
+                    "when": "activeCustomEditorId == 'abel1502.ansi-log-viewer'",
                     "group": "navigation@99"
                 },
                 {
                     "command": "abel1502.ansi-log-viewer.edit",
-                    "when": "activeWebviewPanelId == 'abel1502.ansi-log-viewer'",
+                    "when": "activeCustomEditorId == 'abel1502.ansi-log-viewer'",
                     "group": "navigation@100"
                 },
                 {
                     "command": "abel1502.ansi-log-viewer.open",
-                    "when": "!activeWebviewPanelId && resourceExtname =~ /\\.(log|ansi|ans)$/",
+                    "when": "!activeWebviewPanelId && !activeCustomEditorId && resourceExtname =~ /\\.(log|ansi|ans)$/",
                     "group": "navigation@100"
                 },
                 {

@@ -44,8 +44,16 @@ are good at. Multi-MB logs render fine.
   toggle is deliberately the RIGHTMOST title-bar action in both modes,
   so it sits in the same screen position either way and you can
   click-toggle without moving the mouse.
-- **A stats strip** at the top: SGR and other escape sequence counts,
-  line count, size.
+- **Live reload.** When the file changes, new lines are rendered
+  incrementally (the part already shown is never parsed again), and a
+  viewer scrolled to the bottom follows the end of the file, like
+  `tail -f`. Files that are rewritten or truncated are re-rendered.
+- **A real file tab.** The viewer is a custom editor, so its tab has
+  the usual *Copy Path*, *Copy Relative Path* and *Reveal in File
+  Explorer* items, breadcrumbs show where the file is, and open viewers
+  come back after a restart. It's also offered in *Reopen Editor With…*.
+- **A header strip** with the file's full path, the SGR and other
+  escape sequence counts, line count and size.
 
 ## Markdown, too
 
@@ -61,6 +69,7 @@ automatically, as the original extension does.
 | --- | --- | --- |
 | `ansiLogViewer.autoPreview.logs` | `true` | Open `.log`, `.ansi` and `.ans` files in the ANSI viewer as soon as they are shown in an editor. |
 | `ansiLogViewer.autoPreview.markdown` | `false` | Switch Markdown files to the built-in preview as soon as they are shown in an editor. |
+| `ansiLogViewer.autoReload` | `true` | Update open viewers when their file changes. |
 
 With either setting off, the title-bar buttons still open the viewer
 or preview on demand. Changes take effect immediately, no reload
@@ -68,10 +77,15 @@ needed.
 
 ## Notes and limits
 
+- Changes are picked up within about a second; on Windows a file that
+  another process keeps open can report changes late, so the viewer
+  also checks the file's size once a second.
 - Vertical cursor movement is not modeled: output that redraws earlier
   lines (full-screen apps, multi-line progress displays) shows each
   redraw where it occurs in the file.
 - Blinking text and alternate fonts are ignored.
-- The panel is static HTML with no scripts (CSP `default-src 'none'`).
+- The viewer page loads nothing from outside: its CSP allows inline
+  styles and a single inline script (which applies live updates) and
+  nothing else.
 - Editing a file the viewer has open: use *Edit as Text*; the file
   stays editable until you explicitly reopen it in the viewer.

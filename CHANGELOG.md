@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.0
+
+- Live reload: viewers update when the file changes, appending new
+  lines incrementally and following the end of the file when scrolled
+  to the bottom. Setting `ansiLogViewer.autoReload` (default `true`).
+- The viewer is now a custom editor: its tab has the standard file
+  context menu (Copy Path, Reveal in File Explorer, ...), breadcrumbs,
+  and is restored after a restart.
+- The header strip shows the file's full path.
+- Toggling line wrap no longer re-renders the file.
+
 ## 0.11.0
 
 - 256-color and truecolor (`38;5;n`, `38;2;r;g;b`, and the colon
