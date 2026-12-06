@@ -8,78 +8,246 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 
-// Standard 16-color SGR palette (basic + bright), with terminal-typical hex values.
-const FG = {
-    '30':'#000000','31':'#cd3131','32':'#0dbc79','33':'#e5e510',
-    '34':'#2472c8','35':'#bc3fbc','36':'#11a8cd','37':'#e5e5e5',
-    '90':'#666666','91':'#f14c4c','92':'#23d18b','93':'#f5f543',
-    '94':'#3b8eea','95':'#d670d6','96':'#29b8db','97':'#ffffff'
-};
-const BG = Object.fromEntries(Object.entries(FG).map(([k,v]) => [String(+k+10), v]));
+// Standard 16-color palette (basic 0-7, bright 8-15), with terminal-typical hex values. These are also
+// indexes 0-15 of the 256-color palette.
+const BASIC = ['#000000','#cd3131','#0dbc79','#e5e510','#2472c8','#bc3fbc','#11a8cd','#e5e5e5',
+               '#666666','#f14c4c','#23d18b','#f5f543','#3b8eea','#d670d6','#29b8db','#ffffff'];
+const CUBE = [0, 95, 135, 175, 215, 255];                       // 6x6x6 color cube levels (indexes 16-231)
+const UL_STYLES = [null, 'solid', 'double', 'wavy', 'dotted', 'dashed'];   // SGR 4:n underline styles
+const MAX_COL = 4096;                                           // clamp for cursor moves, like a terminal width
 
 function escapeHtml(s) {
     return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 }
 
-// Diagnostic: count SGR sequences and lines so the debug strip can confirm parsing actually saw them.
+function rgb(r, g, b) {
+    const h = v => { const n = Math.max(0, Math.min(255, (+v) | 0)); return (n < 16 ? '0' : '') + n.toString(16); };
+    return '#' + h(r) + h(g) + h(b);
+}
+
+function ansi256(n) {
+    n = +n;
+    if (!(n >= 0 && n <= 255)) return null;
+    if (n < 16) return BASIC[n];
+    if (n < 232) { n -= 16; return rgb(CUBE[Math.floor(n / 36)], CUBE[Math.floor(n / 6) % 6], CUBE[n % 6]); }
+    const v = 8 + (n - 232) * 10;
+    return rgb(v, v, v);
+}
+
+// One token per control sequence or C0 control character (tab and newline excluded):
+//   CSI  ESC [ params intermediates final   -> m[1] = params, m[2] = final byte
+//   OSC  ESC ] ... BEL|ST  (window title, hyperlinks), DCS/SOS/PM/APC ESC P|X|^|_ ... ST
+//   other ESC sequences (charset selection, keypad modes, ...), a lone ESC, and \r \b BEL etc.
+const CTRL_RE = /\x1b(?:\[([0-?]*)[ -\/]*([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[ -\/]*[0-~]?)|[\x00-\x08\x0b-\x1f\x7f]/g;
+// CSI finals that move the cursor or erase within the line; a line using any of these (or \r / \b)
+// is laid out on a cell grid instead of streamed. Other CSI sequences (screen clears, scrolling,
+// vertical moves, mode switches) have no meaning in a static view and are dropped.
+const LAYOUT_FINALS = 'CDG`aHfEFKXP@';
+
+function isPrivate(params) { return params.length > 0 && params.charCodeAt(0) >= 0x3c; }   // < = > ?
+
+function newState() {
+    return { fg: null, bg: null, ulColor: null, bold: false, dim: false, italic: false, underline: null,
+             strike: false, overline: false, inverse: false, hidden: false };
+}
+
+// Apply one SGR parameter string ("1;38;5;173", "38:2::255:0:0", "" = reset) to `st`.
+function applySgr(st, params) {
+    const ps = params === '' ? ['0'] : params.split(';');
+    for (let i = 0; i < ps.length; i++) {
+        const sub = ps[i].split(':');
+        const c = parseInt(sub[0], 10) || 0;
+        if (c === 0) Object.assign(st, newState());
+        else if (c === 1) st.bold = true;
+        else if (c === 2) st.dim = true;
+        else if (c === 3) st.italic = true;
+        else if (c === 4) { const u = sub.length > 1 ? +sub[1] : 1; st.underline = u === 0 ? null : (UL_STYLES[u] || 'solid'); }
+        else if (c === 7) st.inverse = true;
+        else if (c === 8) st.hidden = true;
+        else if (c === 9) st.strike = true;
+        else if (c === 21) st.underline = 'double';
+        else if (c === 22) { st.bold = false; st.dim = false; }
+        else if (c === 23) st.italic = false;
+        else if (c === 24) st.underline = null;
+        else if (c === 27) st.inverse = false;
+        else if (c === 28) st.hidden = false;
+        else if (c === 29) st.strike = false;
+        else if (c >= 30 && c <= 37) st.fg = BASIC[c - 30];
+        else if (c === 39) st.fg = null;
+        else if (c >= 40 && c <= 47) st.bg = BASIC[c - 40];
+        else if (c === 49) st.bg = null;
+        else if (c === 53) st.overline = true;
+        else if (c === 55) st.overline = false;
+        else if (c === 59) st.ulColor = null;
+        else if (c >= 90 && c <= 97) st.fg = BASIC[c - 90 + 8];
+        else if (c >= 100 && c <= 107) st.bg = BASIC[c - 100 + 8];
+        else if (c === 38 || c === 48 || c === 58) {
+            // Extended color, colon form (38:5:n, 38:2:r:g:b, 38:2:cs:r:g:b) or semicolon form (38;5;n, 38;2;r;g;b).
+            // The arguments are consumed even if invalid, so they are never misread as attributes.
+            let color = null;
+            if (sub.length > 1) {
+                if (sub[1] === '5') color = ansi256(sub[2]);
+                else if (sub[1] === '2') color = sub.length >= 6 ? rgb(sub[3], sub[4], sub[5]) : rgb(sub[2], sub[3], sub[4]);
+            } else if (ps[i + 1] === '5') { color = ansi256(ps[i + 2]); i += 2; }
+            else if (ps[i + 1] === '2') { color = rgb(ps[i + 2], ps[i + 3], ps[i + 4]); i += 4; }
+            if (color) { if (c === 38) st.fg = color; else if (c === 48) st.bg = color; else st.ulColor = color; }
+        }
+        // Anything else (blink, fonts, ...) is ignored.
+    }
+}
+
+function styleCss(st) {
+    let fg = st.fg, bg = st.bg;
+    if (st.inverse) {
+        fg = st.bg || 'var(--vscode-editor-background)';
+        bg = st.fg || 'var(--vscode-editor-foreground)';
+    }
+    const css = [];
+    if (fg) css.push('color:' + fg);
+    if (bg) css.push('background:' + bg);
+    if (st.bold) css.push('font-weight:bold');
+    if (st.dim) css.push('opacity:0.6');
+    if (st.italic) css.push('font-style:italic');
+    const deco = [];
+    if (st.underline) deco.push('underline');
+    if (st.overline) deco.push('overline');
+    if (st.strike) deco.push('line-through');
+    if (deco.length) {
+        css.push('text-decoration-line:' + deco.join(' '));
+        if (st.underline && st.underline !== 'solid') css.push('text-decoration-style:' + st.underline);
+        if (st.ulColor) css.push('text-decoration-color:' + st.ulColor);
+    }
+    if (st.hidden) css.push('visibility:hidden');
+    return css.join(';');
+}
+
+// Diagnostic: count SGR and other escape sequences and lines, for the stats strip.
 function ansiCountStats(text) {
-    const m = text.match(/\x1b\[[0-9;]*m/g);
-    return { escapes: m ? m.length : 0, lines: text.split('\n').length };
+    const sgr = text.match(/\x1b\[[0-9;:]*m/g), all = text.match(/\x1b/g);
+    const nSgr = sgr ? sgr.length : 0;
+    return { escapes: nSgr, other: (all ? all.length : 0) - nSgr, lines: text.split('\n').length };
+}
+
+function needsCells(line) {
+    if (!/[\x1b\r\b]/.test(line)) return false;
+    CTRL_RE.lastIndex = 0;
+    let m;
+    while ((m = CTRL_RE.exec(line)) !== null) {
+        const t = m[0];
+        if (t === '\r' || t === '\b') return true;
+        if (m[2] && !isPrivate(m[1]) && LAYOUT_FINALS.indexOf(m[2]) >= 0) return true;
+    }
+    return false;
+}
+
+// Fast path for the common line: text and SGR only. Streams spans; everything else is dropped.
+function renderSimple(line, st) {
+    let html = '', inSpan = false;
+    const css0 = styleCss(st);              // reopen the carried-over state at the start of the line
+    if (css0) { html += '<span style="' + css0 + '">'; inSpan = true; }
+    let last = 0, m;
+    CTRL_RE.lastIndex = 0;
+    while ((m = CTRL_RE.exec(line)) !== null) {
+        html += escapeHtml(line.substring(last, m.index));
+        last = CTRL_RE.lastIndex;
+        if (m[2] === 'm' && !isPrivate(m[1])) {
+            if (inSpan) { html += '</span>'; inSpan = false; }
+            applySgr(st, m[1]);
+            const css = styleCss(st);
+            if (css) { html += '<span style="' + css + '">'; inSpan = true; }
+        }
+    }
+    html += escapeHtml(line.substring(last));
+    if (inSpan) html += '</span>';
+    return html;
+}
+
+function cellsToHtml(ch, cs) {
+    let html = '';
+    for (let i = 0; i < ch.length;) {
+        const css = cs[i];
+        let s = '';
+        while (i < ch.length && cs[i] === css) s += ch[i++];
+        html += css ? '<span style="' + css + '">' + escapeHtml(s) + '</span>' : escapeHtml(s);
+    }
+    return html;
+}
+
+// Slow path: lay the line out on a row of character cells with a cursor, the way a terminal would, so
+// \r overwrites (progress bars), \b backs up, and cursor-forward / erase sequences produce the padding
+// they produce on screen. An absolute cursor jump (CUP/CNL/CPL) mid-line starts a new visual row
+// inside the same numbered line; vertical position is otherwise not modeled.
+function renderCells(line, st) {
+    const rows = [];
+    let ch = [], cs = [], col = 0, css = styleCss(st);
+    const blank = () => (st.bg ? 'background:' + st.bg : '');
+    const put = c => {
+        while (ch.length < col) { ch.push(' '); cs.push(''); }
+        ch[col] = c; cs[col] = css; col++;
+    };
+    const putText = s => {
+        for (const c of s) {
+            if (c === '\t') col = Math.min(MAX_COL, (Math.floor(col / 8) + 1) * 8);
+            else put(c);
+        }
+    };
+    const newRow = () => { rows.push(cellsToHtml(ch, cs)); ch = []; cs = []; };
+
+    let last = 0, m;
+    CTRL_RE.lastIndex = 0;
+    while ((m = CTRL_RE.exec(line)) !== null) {
+        putText(line.substring(last, m.index));
+        last = CTRL_RE.lastIndex;
+        const t = m[0];
+        if (t === '\r') { col = 0; continue; }
+        if (t === '\b') { col = Math.max(0, col - 1); continue; }
+        if (!m[2] || isPrivate(m[1])) continue;
+        const p = m[1].split(';');
+        const n = Math.min(MAX_COL, Math.max(1, parseInt(p[0], 10) || 1));
+        switch (m[2]) {
+            case 'm': applySgr(st, m[1]); css = styleCss(st); break;
+            case 'C': case 'a': col = Math.min(MAX_COL, col + n); break;
+            case 'D': col = Math.max(0, col - n); break;
+            case 'G': case '`': col = n - 1; break;
+            case 'H': case 'f':
+                if (ch.length) newRow();
+                col = Math.min(MAX_COL, Math.max(1, parseInt(p[1], 10) || 1)) - 1;
+                break;
+            case 'E': case 'F': if (ch.length) newRow(); col = 0; break;
+            case 'K': {
+                const k = parseInt(p[0], 10) || 0;
+                if (k === 0) { if (ch.length > col) { ch.length = col; cs.length = col; } }
+                else if (k === 1) { for (let i = 0; i <= col && i < ch.length; i++) { ch[i] = ' '; cs[i] = blank(); } }
+                else { ch = []; cs = []; }
+                break;
+            }
+            case 'X': for (let i = col; i < Math.min(col + n, ch.length); i++) { ch[i] = ' '; cs[i] = blank(); } break;
+            case 'P': ch.splice(col, n); cs.splice(col, n); break;
+            case '@':
+                if (col < ch.length) {
+                    ch.splice(col, 0, ...new Array(n).fill(' '));
+                    cs.splice(col, 0, ...new Array(n).fill(blank()));
+                }
+                break;
+        }
+    }
+    putText(line.substring(last));
+    rows.push(cellsToHtml(ch, cs));
+    // .cont reserves the line-number gutter on continuation rows (hidden in wrap mode, where the hanging
+    // indent already does that).
+    return rows.join('<br><span class="cont"></span>');
 }
 
 // Render the text to HTML, one <div class="ln"> per source line. SGR state is carried ACROSS lines
-// (a color left open on one line continues on the next, like a terminal). Line numbers are NOT emitted
-// here -- they're drawn by a CSS counter on .ln (see the stylesheet), so they stay out of Ctrl+F find
-// and copy/paste. Each line is its own element so the counter increments once per line.
+// (a color left open on one line continues on the next, like a terminal); the cursor column resets at
+// each newline. Line numbers are NOT emitted here -- they're drawn by a CSS counter on .ln (see the
+// stylesheet), so they stay out of Ctrl+F find and copy/paste.
 function ansiLinesToHtml(text) {
-    const re = /\x1b\[([0-9;]*)m/g;
-    const state = { fg: null, bg: null, bold: false, italic: false, underline: false };
-
-    function spanOpen() {
-        const css = [];
-        if (state.fg) css.push('color:' + state.fg);
-        if (state.bg) css.push('background:' + state.bg);
-        if (state.bold) css.push('font-weight:bold');
-        if (state.italic) css.push('font-style:italic');
-        if (state.underline) css.push('text-decoration:underline');
-        return css.length ? '<span style="' + css.join(';') + '">' : '';
-    }
-
-    function applyCodes(codes) {
-        for (const c of codes) {
-            if (c === '' || c === '0') Object.assign(state, { fg: null, bg: null, bold: false, italic: false, underline: false });
-            else if (c === '1') state.bold = true;
-            else if (c === '3') state.italic = true;
-            else if (c === '4') state.underline = true;
-            else if (c === '22') state.bold = false;
-            else if (c === '23') state.italic = false;
-            else if (c === '24') state.underline = false;
-            else if (c === '39') state.fg = null;
-            else if (c === '49') state.bg = null;
-            else if (FG[c]) state.fg = FG[c];
-            else if (BG[c]) state.bg = BG[c];
-        }
-    }
-
+    const st = newState();
     const out = [];
-    for (const line of text.split('\n')) {
-        let html = '';
-        let open = spanOpen();          // reopen the carried-over state at the start of the line
-        let inSpan = !!open;
-        html += open;
-        let last = 0, m;
-        re.lastIndex = 0;
-        while ((m = re.exec(line)) !== null) {
-            html += escapeHtml(line.substring(last, m.index));
-            last = m.index + m[0].length;
-            if (inSpan) { html += '</span>'; inSpan = false; }
-            applyCodes(m[1] ? m[1].split(';') : ['0']);
-            open = spanOpen();
-            if (open) { html += open; inSpan = true; }
-        }
-        html += escapeHtml(line.substring(last));
-        if (inSpan) html += '</span>';
-        out.push('<div class="ln">' + html + '</div>');
+    for (let line of text.split('\n')) {
+        if (line.endsWith('\r')) line = line.slice(0, -1);          // CRLF line ending
+        out.push('<div class="ln">' + (needsCells(line) ? renderCells(line, st) : renderSimple(line, st)) + '</div>');
     }
     return out.join('');
 }
@@ -114,6 +282,7 @@ function buildHtml(text, wrap) {
     const gut = gutterCh + 'ch + 1em + 16px';        // total horizontal space the number column occupies
     const header = '<div class="hdr">' +
                    'ANSI Viewer v' + VERSION + ' — ' + stats.escapes + ' SGR sequences, ' +
+                   (stats.other ? stats.other + ' other escapes, ' : '') +
                    stats.lines + ' lines, ' + (text.length / 1024).toFixed(1) + ' KB' + (wrap ? ' — wrap on' : '') +
                    '</div>';
     return '<!DOCTYPE html><html><head><meta charset="UTF-8">' +
@@ -132,6 +301,12 @@ function buildHtml(text, wrap) {
         'padding:0 1em 0 8px;margin-right:8px;text-align:right;text-indent:0;' +
         'color:var(--vscode-editorLineNumber-foreground,#858585);background:var(--vscode-editor-background);' +
         'border-right:1px solid #333;user-select:none;position:sticky;left:0;z-index:1;}' +
+        // Continuation rows (a cursor jump mid-line) get an empty gutter cell; wrap mode's hanging indent
+        // already leaves that space, so there it's hidden.
+        (wrap ? '.cont{display:none;}'
+              : '.cont{display:inline-block;box-sizing:content-box;width:' + gutterCh + 'ch;padding:0 1em 0 8px;' +
+                'margin-right:8px;background:var(--vscode-editor-background);border-right:1px solid #333;' +
+                'user-select:none;position:sticky;left:0;z-index:1;}.cont::before{content:\" \";}') +
         '</style></head>' +
         '<body>' + header + ansiLinesToHtml(text) + '</body></html>';
 }

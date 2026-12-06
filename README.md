@@ -21,9 +21,18 @@ are good at. Multi-MB logs render fine.
 
 ## What you get
 
-- **The 16-color SGR palette** (basic + bright, foreground and
-  background), plus bold, italic and underline. Styling state carries
-  across lines, like a real terminal.
+- **Colors and styles:** the 16-color palette, 256-color
+  (`38;5;n`) and truecolor (`38;2;r;g;b`) foreground, background and
+  underline colors; bold, dim, italic, underline (including double and
+  curly), strikethrough, overline, inverse and hidden. Styling state
+  carries across lines, like a real terminal.
+- **Terminal-style line layout:** carriage returns overwrite the line
+  (progress bars show their final state), backspace, cursor-forward and
+  -back, column jumps, erase-in-line / erase-characters, insert and
+  delete characters. A cursor jump to another row in the middle of a
+  line starts a new visual row under the same line number. Window
+  titles, hyperlinks, cursor show/hide, screen clears and other
+  sequences without meaning in a static view are hidden.
 - **Line numbers that stay out of your way** — drawn as CSS counters,
   so they never appear in Ctrl+F results or copied text, and the
   number column stays pinned during horizontal scroll.
@@ -35,7 +44,8 @@ are good at. Multi-MB logs render fine.
   toggle is deliberately the RIGHTMOST title-bar action in both modes,
   so it sits in the same screen position either way and you can
   click-toggle without moving the mouse.
-- **A stats strip** at the top: SGR sequence count, line count, size.
+- **A stats strip** at the top: SGR and other escape sequence counts,
+  line count, size.
 
 ## Markdown, too
 
@@ -58,8 +68,10 @@ needed.
 
 ## Notes and limits
 
-- 256-color (`38;5;n`) and truecolor (`38;2;r;g;b`) sequences are not
-  interpreted yet — only the classic 16-color codes.
+- Vertical cursor movement is not modeled: output that redraws earlier
+  lines (full-screen apps, multi-line progress displays) shows each
+  redraw where it occurs in the file.
+- Blinking text and alternate fonts are ignored.
 - The panel is static HTML with no scripts (CSP `default-src 'none'`).
 - Editing a file the viewer has open: use *Edit as Text*; the file
   stays editable until you explicitly reopen it in the viewer.

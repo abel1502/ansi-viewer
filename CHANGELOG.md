@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0
+
+- 256-color and truecolor (`38;5;n`, `38;2;r;g;b`, and the colon
+  forms) for foreground, background and underline.
+- More text styles: dim, inverse, hidden, strikethrough, overline,
+  double/curly/dotted/dashed underline.
+- Carriage return, backspace, tabs and in-line cursor movement and
+  erasing are laid out like a terminal does, so padded columns line up
+  and progress bars show their final state.
+- Window titles, hyperlinks, cursor visibility, screen clears and other
+  non-printing sequences no longer show up as garbage.
+
 ## 0.10.0 — first release of abel1502's fork
 
 - New setting `ansiLogViewer.autoPreview.markdown` (default `false`):
