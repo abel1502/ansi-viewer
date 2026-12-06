@@ -51,9 +51,11 @@ are good at. Multi-MB logs render fine.
 - **A real file tab.** The viewer is a custom editor, so its tab has
   the usual *Copy Path*, *Copy Relative Path* and *Reveal in File
   Explorer* items, breadcrumbs show where the file is, and open viewers
-  come back after a restart. It's also offered in *Reopen Editor With…*.
-- **A header strip** with the file's full path, the SGR and other
-  escape sequence counts, line count and size.
+  come back after a restart. VS Code's own editor picker (*Reopen
+  Editor With…*) switches between the viewer and the text editor just
+  like the title-bar buttons do.
+- **A stats strip** at the top: SGR and other escape sequence counts,
+  line count, size.
 
 ## Markdown, too
 

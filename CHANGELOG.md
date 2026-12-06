@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1
+
+- Choosing *Text Editor* in VS Code's editor picker while the viewer is
+  open now sticks, like the *Edit as Text* button, instead of flipping
+  straight back to the viewer.
+- The header strip no longer repeats the file path, which the tab and
+  breadcrumbs already show.
+
 ## 0.12.0
 
 - Live reload: viewers update when the file changes, appending new

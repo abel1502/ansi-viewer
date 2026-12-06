@@ -263,6 +263,21 @@ const suppressed = new Set();
 // Markdown uses VS Code's BUILT-IN preview (we don't own that webview). lastMdPreviewUri remembers the
 // file we last previewed so the "Edit Markdown Source" button can suppress its auto-re-preview.
 let lastMdPreviewUri = null;
+// uri string -> { column, at } for viewers closed recently; see switchedFromViewer.
+const recentlyClosed = new Map();
+const SWITCH_WINDOW_MS = 1000;
+
+// Did the user just swap this file's viewer for a text editor in the same editor group, e.g. through
+// VS Code's editor picker ("Reopen Editor With...")? That goes around our Edit button, so autoOpen
+// would flip the file straight back. When it swaps editors, VS Code may activate the new one before or
+// after disposing the old, so look for a viewer that is still open in that group or was closed there
+// within the last moment.
+function switchedFromViewer(uri, column) {
+    const key = uri.toString();
+    for (const v of views) if (v.uri.toString() === key && v.column === column) return true;
+    const c = recentlyClosed.get(key);
+    return !!c && c.column === column && Date.now() - c.at < SWITCH_WINDOW_MS;
+}
 
 function countEscapes(text) {
     const sgr = text.match(/\x1b\[[0-9;:]*m/g), all = text.match(/\x1b/g);
@@ -284,10 +299,8 @@ const PAGE_CSS =
     'body{font-family:"Cascadia Code",Consolas,"Courier New",monospace;font-size:13px;line-height:1.4;' +
     'background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);' +
     'margin:0;padding:0;counter-reset:ln;--gw:calc(var(--g) * 1ch + 1em + 16px);}' +
-    '.hdr{font-family:sans-serif;font-size:11px;padding:4px 8px;border-bottom:1px solid #444;display:flex;gap:2em;' +
+    '.hdr{font-family:sans-serif;font-size:11px;opacity:0.55;padding:4px 8px;border-bottom:1px solid #444;' +
     'position:sticky;top:0;left:0;background:var(--vscode-editor-background);z-index:2;}' +
-    '.hdr .path{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0.8;}' +
-    '.hdr .stats{flex:none;white-space:nowrap;opacity:0.55;}' +
     '.ln{counter-increment:ln;white-space:pre;padding-right:8px;}' +
     'body.wrap .ln{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:0;' +
     'padding-left:var(--gw);text-indent:calc(-1 * var(--gw));}' +
@@ -329,8 +342,7 @@ function buildPage(view, linesHtml) {
         '<meta http-equiv="Content-Security-Policy" content="' + csp + '">' +
         '<style>' + PAGE_CSS + '</style></head>' +
         '<body class="' + (view.wrap ? 'wrap' : '') + '" style="--g:' + gutterDigits(view) + '">' +
-        '<div class="hdr"><span class="path" title="' + escapeHtml(view.uri.fsPath).replace(/"/g, '&quot;') + '">' +
-        escapeHtml(view.uri.fsPath) + '</span><span class="stats" id="stats">' + escapeHtml(statsText(view)) + '</span></div>' +
+        '<div class="hdr" id="stats">' + escapeHtml(statsText(view)) + '</div>' +
         '<div id="log">' + linesHtml + '</div>' +
         '<script nonce="' + nonce + '">' + PAGE_SCRIPT + '</script></body></html>';
 }
@@ -352,7 +364,7 @@ function statsText(view) {
     if (view.error) return view.error;
     const t = view.tail || { sgr: 0, other: 0 };
     const sgr = view.sgr + t.sgr, other = view.other + t.other;
-    return 'v' + VERSION + ' — ' + sgr + ' SGR sequences, ' + (other ? other + ' other escapes, ' : '') +
+    return 'ANSI Viewer v' + VERSION + ' — ' + sgr + ' SGR sequences, ' + (other ? other + ' other escapes, ' : '') +
         (view.lines + 1) + ' lines, ' + (view.size / 1024).toFixed(1) + ' KB' + (view.wrap ? ' — wrap on' : '');
 }
 
@@ -467,14 +479,21 @@ class ViewerProvider {
     openCustomDocument(uri) { return { uri, dispose() {} }; }
     async resolveCustomEditor(document, panel) {
         panel.webview.options = { enableScripts: true, localResourceRoots: [] };
-        const view = { uri: document.uri, panel, wrap: false, size: 0 };
+        const view = { uri: document.uri, panel, wrap: false, size: 0, column: panel.viewColumn };
         resetView(view);
         views.add(view);
+        // Opening the viewer by any route (our button, auto-open, or VS Code's editor picker) undoes an
+        // earlier switch to text, so the button and the picker behave the same.
+        suppressed.delete(document.uri.toString());
         if (panel.active) activeView = view;
-        panel.onDidChangeViewState(e => { if (e.webviewPanel.active) activeView = view; });
+        panel.onDidChangeViewState(e => {
+            view.column = e.webviewPanel.viewColumn;
+            if (e.webviewPanel.active) activeView = view;
+        });
         panel.onDidDispose(() => {
             view.disposed = true;
             views.delete(view);
+            recentlyClosed.set(view.uri.toString(), { column: view.column, at: Date.now() });
             if (activeView === view) activeView = null;
             view.unwatch && view.unwatch();
         });
@@ -580,7 +599,8 @@ function activate(context) {
     // .log/.ansi/.ans go to our viewer; .md goes to the built-in Markdown preview. Each kind is gated by
     // its own setting (read on every call, so changes apply without a reload):
     // ansiLogViewer.autoPreview.logs (default on) and ansiLogViewer.autoPreview.markdown (default off).
-    function autoOpen(doc, reason) {
+    function autoOpen(editor, reason) {
+        const doc = editor && editor.document;
         if (!doc) return;
         if (suppressed.has(doc.uri.toString())) return;
         const cfg = vscode.workspace.getConfiguration('ansiLogViewer.autoPreview');
@@ -592,6 +612,12 @@ function activate(context) {
         }
         if (!isTarget(doc)) return;
         if (!cfg.get('logs', true)) return;
+        if (switchedFromViewer(doc.uri, editor.viewColumn)) {
+            // Same as pressing our Edit button: keep it as text until the viewer is opened again.
+            console.log(TAG, 'switched to text (' + reason + ')', doc.uri.toString());
+            suppressed.add(doc.uri.toString());
+            return;
+        }
         console.log(TAG, 'auto-open (' + reason + ')', doc.uri.toString());
         showViewer(doc.uri);
     }
@@ -651,13 +677,13 @@ function activate(context) {
         // flipping those popped an unasked-for preview tab up in front of whatever the user was typing.
         // Opening a file in an editor makes it the active editor, so this one event covers every open
         // the user makes, including switching to a .md/.log tab.
-        vscode.window.onDidChangeActiveTextEditor(e => { if (e) autoOpen(e.document, 'onDidChangeActiveTextEditor'); })
+        vscode.window.onDidChangeActiveTextEditor(e => { if (e) autoOpen(e, 'onDidChangeActiveTextEditor'); })
     );
 
     // 2026-10-26 Claude Opus 5.5: catch up on what was already on screen before activate() ran.
     // The file that triggered activation (onLanguage:log) may already be showing. Only VISIBLE editors
     // count, not workspace.textDocuments, which also holds documents nobody opened in an editor.
-    vscode.window.visibleTextEditors.forEach(e => autoOpen(e.document, 'startup'));
+    vscode.window.visibleTextEditors.forEach(e => autoOpen(e, 'startup'));
 }
 
 function deactivate() {
